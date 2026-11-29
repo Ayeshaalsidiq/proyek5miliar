@@ -47,7 +47,6 @@ async function startServer() {
 
   // State in-memory untuk demo/fallback offline
   const userPointsMap = new Map<string, number>();
-  const userOrdersMap = new Map<string, any[]>();
 
   // Tangolab User API
   app.get("/api/tangolab/users/:user_id/recommendations", async (req, res) => {
@@ -678,47 +677,10 @@ async function startServer() {
       const data = await response.json();
       res.json(data);
     } catch (error) {
-      console.warn(`[PROXY] Gagal mengambil riwayat pesanan untuk ${id}. Menggunakan fallback riwayat dummy.`);
-      if (!userOrdersMap.has(id)) {
-        const defaultOrders = id === "U123" ? [
-          {
-            id: "ORD-9821",
-            customerName: "Reza",
-            tableNumber: "Meja 5",
-            paymentMethod: "QRIS",
-            timestamp: new Date(Date.now() - 3600000 * 2).toLocaleString('id-ID'), // 2 hours ago
-            total: 40000,
-            status: "SELESAI",
-            pointsEarned: 40,
-            items: [
-              {
-                id: "1",
-                name: "Bakso Mas Yanto Spesial",
-                price: 25000,
-                category: "Bakso & Mie",
-                quantity: 1,
-                image: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=400",
-                inStock: true
-              },
-              {
-                id: "6",
-                name: "Es Teller Mas Yanto",
-                price: 15000,
-                category: "Ice Cream",
-                quantity: 1,
-                image: "https://images.unsplash.com/photo-1497034825429-c343d7c6a68f?q=80&w=400",
-                inStock: true
-              }
-            ]
-          }
-        ] : [];
-        userOrdersMap.set(id, defaultOrders);
-      }
-      res.json(userOrdersMap.get(id));
+      console.error(`[PROXY] Gagal mengambil riwayat pesanan untuk ${id}:`, error);
+      res.status(502).json({ error: "Riwayat pesanan tidak dapat diambil dari kasir" });
     }
   });
-
-  const dummyOrders = new Map<string, { status: string; timestamp: number }>();
 
   app.post("/api/orders", async (req, res) => {
     try {
@@ -735,58 +697,13 @@ async function startServer() {
       const data = await response.json();
       res.status(response.status).json(data);
     } catch (error) {
-      console.warn("[PROXY] Gagal kirim pesanan ke Kasir. Menggunakan simulasi order dummy.");
-      const orderId = req.body.id || `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
-      const customerId = req.body.customerId || "U123";
-
-      const newOrder = {
-        ...req.body,
-        id: orderId,
-      };
-
-      if (!dummyOrders.has(orderId)) {
-        dummyOrders.set(orderId, { status: req.body.status || "PENDING", timestamp: Date.now() });
-        if (!userOrdersMap.has(customerId)) {
-          userOrdersMap.set(customerId, []);
-        }
-        userOrdersMap.get(customerId)?.unshift(newOrder);
-
-        // Simulasi transisi status pesanan
-        setTimeout(() => {
-          const order = dummyOrders.get(orderId);
-          if (order) {
-            order.status = "Diproses";
-            console.log(`[SIMULASI] Status order ${orderId} berubah ke: Diproses`);
-            const list = userOrdersMap.get(customerId) || [];
-            const o = list.find(x => x.id === orderId);
-            if (o) o.status = "DIPROSES";
-          }
-        }, 5000);
-
-        setTimeout(() => {
-          const order = dummyOrders.get(orderId);
-          if (order) {
-            order.status = "Siap Disajikan";
-            console.log(`[SIMULASI] Status order ${orderId} berubah ke: Siap Disajikan`);
-            const list = userOrdersMap.get(customerId) || [];
-            const o = list.find(x => x.id === orderId);
-            if (o) o.status = "SELESAI";
-          }
-        }, 12000);
-      } else {
-        // Update existing order (e.g. status, rating, review)
-        const current = dummyOrders.get(orderId);
-        if (current) {
-          if (req.body.status) current.status = req.body.status;
-        }
-        const list = userOrdersMap.get(customerId) || [];
-        const existingIdx = list.findIndex(x => x.id === orderId);
-        if (existingIdx >= 0) {
-          list[existingIdx] = { ...list[existingIdx], ...req.body };
-        }
-      }
-
-      res.json({ success: true, message: "Pesanan disimulasikan (Backend Offline)", orderId });
+      // Tidak ada lagi simulasi: pesanan yang tidak diterima kasir berarti tidak
+      // ada, sehingga status di aplikasi pelanggan selalu mencerminkan KDS.
+      console.error("[PROXY] Gagal kirim pesanan ke kasir:", error);
+      res.status(502).json({
+        success: false,
+        error: "Kasir tidak dapat dihubungi. Pesanan belum tercatat, silakan coba lagi."
+      });
     }
   });
 
@@ -815,12 +732,6 @@ async function startServer() {
   app.get("/api/orders/:id", async (req, res) => {
     const { id } = req.params;
 
-    // Cek dulu apakah ada di memori dummyOrders
-    if (dummyOrders.has(id)) {
-      const order = dummyOrders.get(id);
-      return res.json({ success: true, status: order?.status });
-    }
-
     try {
       console.log(`[PROXY] Checking status for order: ${id}`);
       const response = await fetch(`${KASIR_DOMAIN}/api/orders/${id}`, {
@@ -839,8 +750,8 @@ async function startServer() {
       const data = await response.json();
       res.json(data);
     } catch (error) {
-      console.warn("[PROXY] Gagal cek status pesanan. Menggunakan fallback status dummy.");
-      res.json({ success: true, status: "Siap Disajikan" });
+      console.error("[PROXY] Gagal cek status pesanan:", error);
+      res.status(502).json({ success: false, message: "Status pesanan tidak dapat diambil dari kasir" });
     }
   });
 

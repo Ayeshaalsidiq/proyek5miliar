@@ -21,9 +21,45 @@ import { submitScanTracking } from './services/orderService';
 import { Html5Qrcode } from 'html5-qrcode';
 import { getRecommendations, earnCoins } from './services/tangolabService';
 import { getUserVouchers, validateVoucher, claimPromoCode, saveRedeemedVoucherToStorage } from './services/smartTagApi';
+import { normalizeStatus, isFinishedStatus } from './lib/orderStatus';
 
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+
+// Bunyi singkat saat pesanan selesai (tanpa file audio).
+const playDing = () => {
+  try {
+    const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const tone = (freq: number, start: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime + start);
+      gain.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + start + dur);
+      osc.start(ctx.currentTime + start);
+      osc.stop(ctx.currentTime + start + dur + 0.05);
+    };
+    tone(880, 0, 0.18);
+    tone(1318, 0.18, 0.28);
+  } catch {
+    /* audio tidak tersedia */
+  }
+};
+
+// Urutan kategori: makanan dulu, lalu minuman, lalu sisanya. Dipakai untuk
+// urutan tab dan urutan kartu di dalam "Semua".
+const categoryRank = (name: string) => {
+  const c = (name || '').toLowerCase();
+  if (/makan|nasi|mie|bakso|goreng|snack|camil|ayam|sate|roti|dessert|kue/.test(c)) return 0;
+  if (/minum|drink|kopi|teh|jus|juice|es/.test(c)) return 1;
+  return 2;
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>('dashboard');
@@ -58,6 +94,9 @@ export default function App() {
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [selectedItemForNote, setSelectedItemForNote] = useState<MenuItem | null>(null);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
+  // Notifikasi pesanan selesai: tampil sebagai banner di aplikasi DAN sebagai
+  // notifikasi browser (kalau diizinkan).
+  const [finishedAlert, setFinishedAlert] = useState<{ id: string; table?: string } | null>(null);
   const [isNewOrder, setIsNewOrder] = useState<boolean>(false);
   const [showStatus, setShowStatus] = useState(false);
   const [isRinging, setIsRinging] = useState(false);
@@ -175,11 +214,9 @@ export default function App() {
         console.log("Data Berhasil di-load:", result);
         const rawItems = Array.isArray(result) ? result : (result.data || result.items || []);
 
-        // Hanya menu yang diaktifkan admin di kasir (displayed = 1). Item yang
-        // sengaja disembunyikan tidak perlu muncul sebagai "Habis" di sini.
-        const activeItems = rawItems.filter((item: any) =>
-          item.displayed !== 0 && item.displayed !== false && item.displayed !== '0'
-        );
+        // Semua menu ditampilkan. Item yang dinonaktifkan admin tetap muncul
+        // sebagai "Habis" dan diurutkan paling bawah (lihat filteredMenu).
+        const activeItems = rawItems;
 
         if (activeItems.length === 0) {
           setMenuError("Data menu di database admin masih kosong.");
@@ -199,9 +236,10 @@ export default function App() {
             image: item.image_url
               ? (item.image_url.startsWith('http') ? item.image_url : `https://smarttag.ngolab.online/${item.image_url.replace(/^\//, '')}`)
               : '/placeholder-menu.svg',
-            // Stok habis tetap tampil dengan label Habis; item yang disembunyikan
-            // admin sudah difilter di atas sehingga tidak ikut ke sini.
-            inStock: item.status === 'Tersedia' && Number(item.stock) > 0,
+            // Nonaktif (displayed = 0) atau stok 0 => tampil "Habis", tidak bisa dipesan.
+            inStock:
+              item.displayed !== 0 && item.displayed !== false && item.displayed !== '0' &&
+              item.status === 'Tersedia' && Number(item.stock) > 0,
             stock: Number(item.stock || 0),
             description: item.description || '',
             isPromo: !!(item.promo_price || item.promoPrice) && (Number(item.promo_price || item.promoPrice) < Number(item.price || 0)),
@@ -465,32 +503,92 @@ export default function App() {
     }
   }, [currentUser?.id, isGuest]);
 
-  // Load order history dari backend saat user terdeteksi login
-  useEffect(() => {
-    if (currentUser && currentUser.id && !isGuest) {
-      const fetchOrderHistory = async () => {
-        try {
-          const response = await fetch(`${API_BASE_URL}/api/users/${currentUser.id}/orders`, {
-            headers: { 'Authorization': `Bearer ${currentUser.token || ''}` }
-          });
-          if (response.ok) {
-            const data = await response.json();
-            if (Array.isArray(data)) {
-              setOrderHistory(data);
-              localStorage.setItem('maslahat_order_history', JSON.stringify(data));
-            }
-          }
-        } catch (error) {
-          console.error("Gagal load riwayat pesanan dari backend:", error);
-        }
-      };
-      fetchOrderHistory();
-    } else if (isGuest) {
-      const saved = localStorage.getItem('maslahat_order_history');
-      setOrderHistory(saved ? JSON.parse(saved) : []);
-    } else {
-      setOrderHistory([]);
+  // Notifikasi pesanan selesai: banner di aplikasi + notifikasi browser.
+  const notifyOrderFinished = (order: any) => {
+    const id = String(order?.id || '');
+    if (!id) return;
+    setFinishedAlert({ id, table: order?.tableNumber || order?.table || '' });
+    playDing();
+
+    if (!('Notification' in window)) return;
+    const body = `Pesanan #${id} sudah selesai dan siap disajikan.`;
+    const show = () => {
+      try {
+        new Notification('Pesanan selesai', {
+          body,
+          icon: '/logo-ngolab.png',
+          badge: '/logo-ngolab.png',
+          tag: `order-${id}`
+        });
+      } catch {
+        /* sebagian browser menolak konstruksi Notification */
+      }
+    };
+    if (Notification.permission === 'granted') show();
+    else if (Notification.permission === 'default') {
+      Notification.requestPermission().then((p) => { if (p === 'granted') show(); }).catch(() => {});
     }
+  };
+
+  // Riwayat pesanan dipantau terus (polling 10 detik) supaya status & progress
+  // bar mengikuti tombol yang ditekan di KDS. Status terakhir disimpan di
+  // localStorage, jadi kalau pesanan selesai saat aplikasi ditutup/di-refresh,
+  // notifikasinya tetap muncul begitu aplikasi dibuka lagi.
+  useEffect(() => {
+    if (!(currentUser && currentUser.id) || isGuest) {
+      if (isGuest) {
+        const saved = localStorage.getItem('maslahat_order_history');
+        setOrderHistory(saved ? JSON.parse(saved) : []);
+      } else {
+        setOrderHistory([]);
+      }
+      return;
+    }
+
+    let stopped = false;
+    const STATUS_KEY = 'maslahat_order_status';
+
+    const syncOrders = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/users/${currentUser.id}/orders`, {
+          headers: { 'Authorization': `Bearer ${currentUser.token || ''}` }
+        });
+        if (!response.ok || stopped) return;
+        const data = await response.json();
+        if (!Array.isArray(data) || stopped) return;
+
+        let known: Record<string, string> = {};
+        try {
+          known = JSON.parse(localStorage.getItem(STATUS_KEY) || '{}');
+        } catch {
+          known = {};
+        }
+
+        const nextKnown: Record<string, string> = {};
+        data.forEach((order: any) => {
+          const id = String(order.id);
+          const status = String(normalizeStatus(order.status));
+          nextKnown[id] = status;
+          const before = known[id];
+          if (isFinishedStatus(status) && before && before !== 'Selesai') {
+            notifyOrderFinished(order);
+          }
+        });
+
+        localStorage.setItem(STATUS_KEY, JSON.stringify(nextKnown));
+        setOrderHistory(data);
+        localStorage.setItem('maslahat_order_history', JSON.stringify(data));
+      } catch (error) {
+        console.error('Gagal sinkronisasi riwayat pesanan:', error);
+      }
+    };
+
+    syncOrders(); // saat dibuka/di-refresh: kejar perubahan yang terjadi selagi tertutup
+    const timer = setInterval(syncOrders, 10000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
   }, [currentUser?.id, isGuest]);
 
   useEffect(() => {
@@ -615,11 +713,20 @@ export default function App() {
   }, [showScanner]);
 
   const filteredMenu = useMemo(() => {
-    return menuData.filter((item) => {
-      const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesCategory = activeCategory === 'Semua' || item.category === activeCategory;
-      return matchesSearch && matchesCategory;
-    });
+    return menuData
+      .filter((item: MenuItem) => {
+        const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
+        const matchesCategory = activeCategory === 'Semua' || item.category === activeCategory;
+        return matchesSearch && matchesCategory;
+      })
+      .sort((a: MenuItem, b: MenuItem) => {
+        // 1) makanan sebelum minuman, 2) yang tersedia sebelum habis, 3) nama
+        const byCategory = categoryRank(a.category) - categoryRank(b.category);
+        if (byCategory !== 0) return byCategory;
+        const byStock = Number(b.inStock) - Number(a.inStock);
+        if (byStock !== 0) return byStock;
+        return a.name.localeCompare(b.name, 'id');
+      });
   }, [searchQuery, activeCategory, menuData]);
 
   // Tab kategori dibangun dari menu yang benar-benar ada di kasir.
@@ -629,7 +736,7 @@ export default function App() {
       const name = (item.category || '').trim();
       if (name && !seen.includes(name)) seen.push(name);
     });
-    return seen.sort((a, b) => a.localeCompare(b, 'id'));
+    return seen.sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b, 'id'));
   }, [menuData]);
 
   // Kalau kategori yang sedang aktif hilang dari data (mis. menu berubah),
@@ -825,6 +932,12 @@ export default function App() {
         throw new Error(errorData.error || errorData.message || "Gagal mengirim pesanan");
       }
 
+      // Minta izin notifikasi browser saat pesanan berhasil dibuat — harus di
+      // dalam gestur pengguna, kalau tidak browser menolaknya.
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+
       // Jika ada payment proof (bukti bayar), upload secara terpisah
       if (paymentProof) {
         const formData = new FormData();
@@ -952,7 +1065,7 @@ export default function App() {
           const data = await response.json();
           const newStatus = data.status || data.order_status || completedOrder.status;
 
-          const isFinished = newStatus === 'Siap Disajikan' || newStatus === 'Selesai' || newStatus.toLowerCase().includes('antar') || newStatus === 'SELESAI';
+          const isFinished = isFinishedStatus(newStatus);
 
           if (isFinished && completedOrder.status !== newStatus) {
             setIsRinging(true);
@@ -990,6 +1103,29 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-white font-sans text-slate-900 pb-32">
+      {/* Banner pesanan selesai — muncul walau halaman baru di-refresh */}
+      {finishedAlert && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[300] w-[92%] max-w-sm">
+          <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-white p-3.5 shadow-xl shadow-emerald-900/10">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+              <Bell size={18} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-black text-text-dark">Pesanan selesai</p>
+              <p className="mt-0.5 text-[11px] font-semibold text-text-light">
+                #{finishedAlert.id}{finishedAlert.table ? ` · ${finishedAlert.table}` : ''} sudah siap disajikan.
+              </p>
+            </div>
+            <button
+              onClick={() => setFinishedAlert(null)}
+              aria-label="Tutup notifikasi"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
       <AnimatePresence>
         {!isAuthenticated && (
           <>

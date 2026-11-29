@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, Copy, FileText, ChefHat, Coffee, CheckCircle2, ChevronRight, Check } from 'lucide-react';
 import { Order } from '../types';
+import { normalizeStatus, progressStep } from '../lib/orderStatus';
 
 interface OrderDetailScreenProps {
   order: Order;
@@ -10,17 +11,11 @@ interface OrderDetailScreenProps {
 }
 
 export default function OrderDetailScreen({ order, onBack, onReorder }: OrderDetailScreenProps) {
-  const getStatusText = (status: string) => {
-    switch (status) {
-      case 'PENDING': return 'Menunggu';
-      case 'DIPROSES': return 'Sedang Diproses';
-      case 'SELESAI': return 'Selesai';
-      case 'DIBATALKAN': return 'Dibatalkan';
-      default: return status;
-    }
-  };
-
-  const statusText = getStatusText(order.status);
+  // Status dinormalisasi supaya "Menunggu/Sedang Disiapkan/Siap" dari KDS
+  // tetap menggerakkan progress bar yang sama.
+  const status = normalizeStatus(order.status);
+  const statusText =
+    status === 'Diproses' ? 'Sedang Diproses' : status === 'Batal' ? 'Dibatalkan' : status;
   
   // Calculate subtotal
   const subtotal = order.subtotal ?? order.items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
@@ -30,15 +25,7 @@ export default function OrderDetailScreen({ order, onBack, onReorder }: OrderDet
     navigator.clipboard.writeText(text);
   };
 
-  const getProgressStep = () => {
-    if (order.status === 'DIBATALKAN') return 0;
-    if (order.status === 'PENDING') return 1;
-    if (order.status === 'DIPROSES') return 2;
-    if (order.status === 'SELESAI') return 3;
-    return 1;
-  };
-
-  const currentStep = getProgressStep();
+  const currentStep = progressStep(order.status);
 
   return (
     <motion.div
@@ -62,20 +49,20 @@ export default function OrderDetailScreen({ order, onBack, onReorder }: OrderDet
             <div className="max-w-[70%]">
               <h2 className="text-[22px] font-extrabold text-text-dark mb-1.5">{statusText}</h2>
               <p className="text-[13px] text-text-light leading-snug">
-                {order.status === 'SELESAI' || order.status === 'Selesai'
+                {status === 'Selesai'
                   ? 'Mau coba menu lainnya? Pesan lagi di NGOLAB Cafe!' 
-                  : order.status === 'DIPROSES' || order.status === 'Diproses'
+                  : status === 'Diproses'
                   ? 'Pesanan Anda sedang disiapkan oleh tim kami.'
                   : 'Pesanan Anda telah diterima dan menunggu konfirmasi.'}
               </p>
             </div>
             {/* Status Illustration */}
             <div className="shrink-0 flex items-center justify-center pl-4">
-              {order.status === 'SELESAI' || order.status === 'Selesai' ? (
+              {status === 'Selesai' ? (
                 <div className="w-16 h-16 bg-emerald-50 rounded-full flex items-center justify-center">
                   <CheckCircle2 size={40} className="text-emerald-500" strokeWidth={2.5} />
                 </div>
-              ) : order.status === 'DIPROSES' || order.status === 'Diproses' ? (
+              ) : status === 'Diproses' ? (
                 <div className="w-16 h-16 bg-orange-50 rounded-full flex items-center justify-center">
                   <ChefHat size={40} className="text-primary" strokeWidth={2.5} />
                 </div>
@@ -94,7 +81,7 @@ export default function OrderDetailScreen({ order, onBack, onReorder }: OrderDet
               {/* Background Line */}
               <div className="absolute inset-0 bg-slate-200 rounded-full" />
               {/* Active Progress Line */}
-              <div className={`absolute left-0 top-0 bottom-0 rounded-full transition-all duration-700 ease-out ${order.status === 'DIBATALKAN' ? 'bg-rose-500' : 'bg-primary'}`} style={{ width: currentStep <= 1 ? '0%' : currentStep === 2 ? '50%' : '100%' }} />
+              <div className={`absolute left-0 top-0 bottom-0 rounded-full transition-all duration-700 ease-out ${status === 'Batal' ? 'bg-rose-500' : 'bg-primary'}`} style={{ width: currentStep <= 1 ? '0%' : currentStep === 2 ? '50%' : '100%' }} />
             </div>
 
             <div className="relative flex justify-between items-center z-10">
@@ -178,7 +165,7 @@ export default function OrderDetailScreen({ order, onBack, onReorder }: OrderDet
           <div className="border-t border-border-light mt-4 pt-4 flex justify-between items-end relative overflow-hidden">
             <div className="flex items-center">
               {/* Optional Paid Stamp watermark effect */}
-              {(order.status === 'SELESAI' || order.status === 'Selesai') ? (
+              {(status === 'Selesai') ? (
                 <div className="border border-emerald-500/20 text-emerald-500/30 font-black text-xs uppercase px-2 py-0.5 rounded -rotate-12 select-none absolute left-0 bottom-1">
                   PAID
                 </div>
@@ -230,7 +217,7 @@ export default function OrderDetailScreen({ order, onBack, onReorder }: OrderDet
       </div>
 
       {/* Sticky Bottom Action */}
-      {(order.status === 'SELESAI' || order.status === 'Selesai') && onReorder && (
+      {(status === 'Selesai') && onReorder && (
         <div className="fixed bottom-0 left-0 right-0 p-4 bg-white border-t border-border-light shadow-[0_-4px_10px_rgba(0,0,0,0.05)] z-10 max-w-[480px] mx-auto">
           <button 
             onClick={() => onReorder(order)}

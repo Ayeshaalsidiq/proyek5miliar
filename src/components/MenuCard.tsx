@@ -52,14 +52,14 @@ const MenuCard: React.FC<MenuCardProps> = ({ item, onAdd }) => {
             <div className="flex items-center gap-1.5">
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></div>
               <p className="text-[10px] font-black text-emerald-600 uppercase tracking-widest">
-                Tersedia {item.stock !== undefined ? `• ${item.stock} Porsi` : ''}
+                Tersedia
               </p>
             </div>
           ) : (
             <div className="flex items-center gap-1.5">
               <div className="w-1.5 h-1.5 rounded-full bg-slate-300"></div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                Stok Habis
+                Habis
               </p>
             </div>
           )}

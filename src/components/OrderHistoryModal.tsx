@@ -22,6 +22,7 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import { Order } from '../types';
+import { normalizeStatus } from '../lib/orderStatus';
 import { motion, AnimatePresence } from 'motion/react';
 import OrderDetailScreen from './OrderDetailScreen';
 
@@ -50,8 +51,8 @@ export default function OrderHistoryModal({
 
   // Helper status mapping
   const getStatusConfig = (status: string) => {
-    const s = (status || '').toUpperCase();
-    if (s === 'PENDING' || s === 'MENUNGGU') {
+    const s = normalizeStatus(status);
+    if (s === 'Menunggu') {
       return {
         label: 'Menunggu',
         bgColor: 'bg-amber-50 border border-amber-100',
@@ -61,9 +62,9 @@ export default function OrderHistoryModal({
         pulse: true
       };
     }
-    if (s === 'DIPROSES' || s === 'SEDANG DISIAPKAN' || s === 'PROSES' || s === 'SIAP DISAJIKAN' || s === 'SIAP') {
+    if (s === 'Diproses') {
       return {
-        label: s === 'SIAP DISAJIKAN' || s === 'SIAP' ? 'Siap Sajikan' : 'Dimasak',
+        label: 'Dimasak',
         bgColor: 'bg-blue-50 border border-blue-100',
         textColor: 'text-blue-600',
         dotColor: 'bg-blue-500',
@@ -71,7 +72,7 @@ export default function OrderHistoryModal({
         pulse: true
       };
     }
-    if (s === 'SELESAI') {
+    if (s === 'Selesai') {
       return {
         label: 'Selesai',
         bgColor: 'bg-emerald-50 border border-emerald-100',
@@ -81,7 +82,7 @@ export default function OrderHistoryModal({
         pulse: false
       };
     }
-    if (s === 'DIBATALKAN' || s === 'BATAL') {
+    if (s === 'Batal') {
       return {
         label: 'Batal',
         bgColor: 'bg-rose-50 border border-rose-100',
@@ -108,8 +109,8 @@ export default function OrderHistoryModal({
     let totalPoints = 0;
 
     orders.forEach(order => {
-      const s = (order.status || '').toUpperCase();
-      if (s !== 'DIBATALKAN' && s !== 'BATAL') {
+      const s = normalizeStatus(order.status);
+      if (s !== 'Batal') {
         totalSpend += order.total;
         totalPoints += order.pointsEarned || 0;
       }
@@ -122,9 +123,9 @@ export default function OrderHistoryModal({
   const filteredOrders = useMemo(() => {
     return orders.filter(order => {
       // 1. Status Filter Tab
-      const s = (order.status || '').toUpperCase();
-      const isCancelled = s === 'DIBATALKAN' || s === 'BATAL';
-      const isCompleted = s === 'SELESAI';
+      const s = normalizeStatus(order.status);
+      const isCancelled = s === 'Batal';
+      const isCompleted = s === 'Selesai';
       const isActive = !isCancelled && !isCompleted;
 
       if (statusFilter === 'ACTIVE' && !isActive) return false;
@@ -293,7 +294,7 @@ export default function OrderHistoryModal({
                     )}
 
                     {/* Reorder Button */}
-                    {onReorder && (order.status === 'SELESAI' || order.status === 'Selesai') && (
+                    {onReorder && normalizeStatus(order.status) === 'Selesai' && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
