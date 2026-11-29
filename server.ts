@@ -774,6 +774,43 @@ async function startServer() {
     }
   });
 
+  // Foto menu disajikan lewat domain ini, bukan langsung ke smarttag: gambar
+  // dari kasir lambat (1-6 detik per file) dan 30+ permintaan paralel membuat
+  // kartu tampil tanpa foto. Cache di memori + header cache panjang membuat
+  // muat pertama cepat dan muat berikutnya instan.
+  const imageCache = new Map<string, { buf: Buffer; type: string }>();
+
+  app.get("/api/image", async (req, res) => {
+    const raw = String(req.query.path || "");
+    const pathOnly = raw.startsWith("/") ? raw : `/${raw}`;
+    if (!/^\/uploads\/[A-Za-z0-9._-]+$/.test(pathOnly)) {
+      return res.status(400).json({ error: "Path gambar tidak valid" });
+    }
+
+    const cached = imageCache.get(pathOnly);
+    if (cached) {
+      res.set("Cache-Control", "public, max-age=604800, immutable");
+      res.type(cached.type);
+      return res.send(cached.buf);
+    }
+
+    try {
+      const upstream = await fetch(`${KASIR_DOMAIN}${pathOnly}`);
+      if (!upstream.ok) return res.status(upstream.status).end();
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      const type = upstream.headers.get("content-type") || "image/webp";
+      if (buf.length > 0 && buf.length < 5 * 1024 * 1024 && imageCache.size < 200) {
+        imageCache.set(pathOnly, { buf, type });
+      }
+      res.set("Cache-Control", "public, max-age=604800, immutable");
+      res.type(type);
+      res.send(buf);
+    } catch (error) {
+      console.warn("[PROXY] Gagal mengambil gambar:", pathOnly, error);
+      res.status(502).end();
+    }
+  });
+
   app.get("/api/menu", async (req, res) => {
     // Hindari loop rekursif jika server secara tidak sengaja memanggil dirinya sendiri
     if (req.headers["x-loop-prevent"] === "true") {

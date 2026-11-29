@@ -17,6 +17,15 @@ const MenuCard: React.FC<MenuCardProps> = ({ item, onAdd }) => {
         <img
           src={item.image}
           alt={item.name}
+          loading="lazy"
+          decoding="async"
+          onError={(e: React.SyntheticEvent<HTMLImageElement>) => {
+            const el = e.currentTarget;
+            if (!el.dataset.fallback) {
+              el.dataset.fallback = '1';
+              el.src = '/placeholder-menu.svg';
+            }
+          }}
           className={`w-full h-full object-cover transition-transform duration-500 ${item.inStock ? 'group-hover:scale-105' : ''}`}
           referrerPolicy="no-referrer"
         />

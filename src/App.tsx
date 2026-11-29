@@ -233,9 +233,15 @@ export default function App() {
             name: item.name || 'Produk Tanpa Nama',
             price: Number(item.price || 0),
             category,
-            image: item.image_url
-              ? (item.image_url.startsWith('http') ? item.image_url : `https://smarttag.ngolab.online/${item.image_url.replace(/^\//, '')}`)
-              : '/placeholder-menu.svg',
+            image: (() => {
+              const raw = (item.image_url || '').toString().trim();
+              if (!raw) return '/placeholder-menu.svg';
+              if (raw.startsWith('http')) return raw;
+              // Foto dari kasir diambil lewat /api/image supaya di-cache dan
+              // tidak perlu 30 koneksi paralel ke server kasir.
+              const path = raw.replace(/^\//, '');
+              return `/api/image?path=${encodeURIComponent('/' + path)}`;
+            })(),
             // Nonaktif (displayed = 0) atau stok 0 => tampil "Habis", tidak bisa dipesan.
             inStock:
               item.displayed !== 0 && item.displayed !== false && item.displayed !== '0' &&
@@ -1134,6 +1140,8 @@ export default function App() {
               <WelcomeScreen
                 onRegister={() => setAuthView('register')}
                 onSuccess={(user) => handleAuth('login', user)}
+                onScanBarcode={() => setShowScanner(true)}
+                onGuest={() => handleAuth('guest')}
               />
             )}
             {authView === 'login' && (

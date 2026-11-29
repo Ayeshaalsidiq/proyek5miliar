@@ -7,9 +7,11 @@ interface WelcomeScreenProps {
   onRegister: () => void;
   onSuccess: (user: any) => void;
   onScanBarcode: () => void;
+  /** Masuk tanpa akun. Dulu tombol "Lanjut sebagai Guest" memanggil scanner. */
+  onGuest: () => void;
 }
 
-export default function WelcomeScreen({ onRegister, onSuccess, onScanBarcode }: WelcomeScreenProps) {
+export default function WelcomeScreen({ onRegister, onSuccess, onScanBarcode, onGuest }: WelcomeScreenProps) {
   const [showNfcModal, setShowNfcModal] = useState(false);
   const [tagId, setTagId] = useState('');
   const [isLoadingNfc, setIsLoadingNfc] = useState(false);
@@ -195,10 +197,18 @@ export default function WelcomeScreen({ onRegister, onSuccess, onScanBarcode }: 
 
           <button
             type="button"
-            onClick={onScanBarcode}
+            onClick={onGuest}
             className="w-full bg-slate-100 text-slate-700 p-4 rounded-[24px] font-black hover:bg-slate-200 transition-all flex items-center justify-center gap-3 cursor-pointer border border-slate-200"
           >
             <span>Lanjut sebagai Guest</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onScanBarcode}
+            className="w-full text-slate-500 text-xs font-bold hover:text-slate-700 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <QrCode size={14} /> Scan QR meja lebih dulu
           </button>
         </motion.div>
         
