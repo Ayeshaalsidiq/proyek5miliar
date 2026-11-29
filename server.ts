@@ -6,8 +6,13 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { fileURLToPath } from "url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+// Panel kroombox menjalankan hasil build sebagai CommonJS (dist/server.cjs),
+// dan di sana `import.meta.url` tidak ada — dulu baris ini membuat proses
+// langsung crash ("The path argument must be of type string") sehingga deploy
+// gagal dengan port yang tidak pernah terbuka. Pakai __dirname bawaan CJS bila
+// tersedia, dan baru jatuh ke import.meta.url saat berjalan sebagai ESM.
+const projectDir: string =
+  typeof __dirname === "string" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
 
 async function startServer() {
   const app = express();
@@ -979,7 +984,7 @@ async function startServer() {
       },
       resolve: {
         alias: {
-          '@': path.resolve(__dirname, '.'),
+          '@': path.resolve(projectDir, '.'),
         },
       },
       server: {
