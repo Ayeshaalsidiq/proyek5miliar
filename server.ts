@@ -779,6 +779,52 @@ async function startServer() {
   // kartu tampil tanpa foto. Cache di memori + header cache panjang membuat
   // muat pertama cepat dan muat berikutnya instan.
   const imageCache = new Map<string, { buf: Buffer; type: string }>();
+  const imageInFlight = new Map<string, Promise<{ buf: Buffer; type: string } | null>>();
+
+  // Satu pengambilan per gambar: 29 kartu meminta bersamaan tetap hanya
+  // menghasilkan satu permintaan ke kasir, dan kasir tidak dibanjiri.
+  const loadImage = (pathOnly: string) => {
+    const existing = imageInFlight.get(pathOnly);
+    if (existing) return existing;
+    const task = (async () => {
+      try {
+        const upstream = await fetch(`${KASIR_DOMAIN}${pathOnly}`);
+        if (!upstream.ok) return null;
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        const type = upstream.headers.get("content-type") || "image/webp";
+        if (buf.length > 0 && buf.length < 5 * 1024 * 1024 && imageCache.size < 200) {
+          imageCache.set(pathOnly, { buf, type });
+        }
+        return { buf, type };
+      } catch {
+        return null;
+      } finally {
+        imageInFlight.delete(pathOnly);
+      }
+    })();
+    imageInFlight.set(pathOnly, task);
+    return task;
+  };
+
+  // Isi cache foto di latar belakang setelah daftar menu diambil, supaya
+  // permintaan pertama dari pelanggan tidak menunggu kasir satu per satu.
+  const warmMenuImages = async (menus: any[]) => {
+    const paths = menus
+      .map((m) => (m?.image_url || m?.image || "").toString())
+      .filter((p) => /^\/?uploads\//.test(p))
+      .map((p) => (p.startsWith("/") ? p : `/${p}`));
+    const queue = [...new Set(paths)].filter((p) => !imageCache.has(p) && !imageInFlight.has(p));
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const p = queue[cursor++];
+        await loadImage(p);
+        // jeda kecil: kasir tidak suka 29 permintaan serentak
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    };
+    await Promise.all(Array.from({ length: 2 }, worker));
+  };
 
   app.get("/api/image", async (req, res) => {
     const raw = String(req.query.path || "");
@@ -794,21 +840,11 @@ async function startServer() {
       return res.send(cached.buf);
     }
 
-    try {
-      const upstream = await fetch(`${KASIR_DOMAIN}${pathOnly}`);
-      if (!upstream.ok) return res.status(upstream.status).end();
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      const type = upstream.headers.get("content-type") || "image/webp";
-      if (buf.length > 0 && buf.length < 5 * 1024 * 1024 && imageCache.size < 200) {
-        imageCache.set(pathOnly, { buf, type });
-      }
-      res.set("Cache-Control", "public, max-age=604800, immutable");
-      res.type(type);
-      res.send(buf);
-    } catch (error) {
-      console.warn("[PROXY] Gagal mengambil gambar:", pathOnly, error);
-      res.status(502).end();
-    }
+    const image = await loadImage(pathOnly);
+    if (!image) return res.status(502).end();
+    res.set("Cache-Control", "public, max-age=604800, immutable");
+    res.type(image.type);
+    res.send(image.buf);
   });
 
   app.get("/api/menu", async (req, res) => {
@@ -913,7 +949,9 @@ async function startServer() {
       return res.json([]);
     }
 
-    res.json([...ngolabMenus, ...airGestureMenus]);
+    const allMenus = [...ngolabMenus, ...airGestureMenus];
+    void warmMenuImages(allMenus);
+    res.json(allMenus);
   });
 
 

@@ -17,7 +17,6 @@ const MenuCard: React.FC<MenuCardProps> = ({ item, onAdd }) => {
         <img
           src={item.image}
           alt={item.name}
-          loading="lazy"
           decoding="async"
           onError={(e: React.SyntheticEvent<HTMLImageElement>) => {
             const el = e.currentTarget;
