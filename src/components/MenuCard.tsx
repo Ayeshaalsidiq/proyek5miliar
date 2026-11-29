@@ -50,10 +50,10 @@ const MenuCard: React.FC<MenuCardProps> = ({ item, onAdd }) => {
           </div>
         )}
         {!item.inStock && (
-          <div className="absolute inset-0 bg-slate-900/40 flex items-center justify-center backdrop-blur-[2px]">
-            <div className="bg-white/90 px-4 py-2 rounded-2xl shadow-xl border border-white/50 transform -rotate-12">
-              <span className="text-slate-900 text-[11px] font-black uppercase tracking-[0.2em]">Habis</span>
-            </div>
+          <div className="absolute inset-0 bg-slate-900/45 flex items-center justify-center">
+            <span className="text-white text-sm font-black uppercase tracking-[0.25em] drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
+              Habis
+            </span>
           </div>
         )}
       </div>

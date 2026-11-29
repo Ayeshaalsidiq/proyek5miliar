@@ -21,7 +21,7 @@ import { submitScanTracking } from './services/orderService';
 import { Html5Qrcode } from 'html5-qrcode';
 import { getRecommendations, earnCoins } from './services/tangolabService';
 import { getUserVouchers, validateVoucher, claimPromoCode, saveRedeemedVoucherToStorage } from './services/smartTagApi';
-import { normalizeStatus, isFinishedStatus } from './lib/orderStatus';
+import { normalizeStatus, isFinishedStatus, isCancelledStatus } from './lib/orderStatus';
 
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
@@ -97,6 +97,8 @@ export default function App() {
   // Notifikasi pesanan selesai: tampil sebagai banner di aplikasi DAN sebagai
   // notifikasi browser (kalau diizinkan).
   const [finishedAlert, setFinishedAlert] = useState<{ id: string; table?: string } | null>(null);
+  // Loading layar penuh selama pesanan dikirim (order + upload bukti bayar).
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [isNewOrder, setIsNewOrder] = useState<boolean>(false);
   const [showStatus, setShowStatus] = useState(false);
   const [isRinging, setIsRinging] = useState(false);
@@ -596,6 +598,68 @@ export default function App() {
     };
   }, [currentUser?.id, isGuest]);
 
+  // Status per pesanan lewat /api/orders/:id. Ini yang membuat notifikasi
+  // bekerja untuk pesanan hasil scan QR smarttag: pesanan seperti itu sering
+  // dibuat sebagai tamu (tanpa akun), sehingga daftar per-user tidak memuatnya.
+  useEffect(() => {
+    const STATUS_KEY = 'maslahat_order_status';
+    const NOTIFIED_KEY = 'maslahat_order_notified';
+    let stopped = false;
+
+    const readJson = (key: string, fallback: any) => {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+
+    const checkActiveOrders = async () => {
+      const history: any[] = readJson('maslahat_order_history', []);
+      const active = (Array.isArray(history) ? history : [])
+        .filter((o) => o?.id && !isFinishedStatus(o.status) && !isCancelledStatus(o.status))
+        .slice(0, 8);
+      if (!active.length) return;
+
+      const known: Record<string, string> = readJson(STATUS_KEY, {});
+      const notified: string[] = readJson(NOTIFIED_KEY, []);
+
+      for (const order of active) {
+        if (stopped) return;
+        try {
+          const res = await fetch(`${API_BASE_URL}/api/orders/${order.id}`);
+          if (!res.ok) continue;
+          const data = await res.json();
+          const status = String(normalizeStatus(data?.status || data?.order_status));
+          known[String(order.id)] = status;
+
+          if (isFinishedStatus(status) && !notified.includes(String(order.id))) {
+            notified.push(String(order.id));
+            notifyOrderFinished(order);
+            setOrderHistory((prev: Order[]) => {
+              const next = prev.map((o: Order) => (o.id === order.id ? { ...o, status: status as any } : o));
+              localStorage.setItem('maslahat_order_history', JSON.stringify(next));
+              return next;
+            });
+          }
+        } catch {
+          /* coba lagi di putaran berikutnya */
+        }
+      }
+
+      localStorage.setItem(STATUS_KEY, JSON.stringify(known));
+      localStorage.setItem(NOTIFIED_KEY, JSON.stringify(notified));
+    };
+
+    checkActiveOrders();
+    const timer = setInterval(checkActiveOrders, 8000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const meja = params.get('meja');
@@ -866,6 +930,15 @@ export default function App() {
 
   const handleConfirmPayment = async (method: PaymentMethod, customerName: string, orderNote = '', paymentProof: File | null = null) => {
     if (!requireTableScan()) return;
+    // Tampilkan layar loading SEBELUM permintaan apa pun, supaya tidak ada
+    // jeda tanpa umpan balik antara tombol ditekan dan halaman konfirmasi.
+    setIsSubmittingOrder(true);
+
+    // Minta izin notifikasi DI SINI, masih di dalam gestur klik: kalau dipanggil
+    // setelah await, Chrome menganggapnya bukan gestur pengguna dan menolak.
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
     const finalCustomerName = customerName || (isGuest ? "Guest" : (currentUser?.nama || currentUser?.name || "Pelanggan App"));
 
     // HITUNG DISKON VOUCHER
@@ -938,12 +1011,6 @@ export default function App() {
         throw new Error(errorData.error || errorData.message || "Gagal mengirim pesanan");
       }
 
-      // Minta izin notifikasi browser saat pesanan berhasil dibuat — harus di
-      // dalam gestur pengguna, kalau tidak browser menolaknya.
-      if ('Notification' in window && Notification.permission === 'default') {
-        Notification.requestPermission().catch(() => {});
-      }
-
       // Jika ada payment proof (bukti bayar), upload secara terpisah
       if (paymentProof) {
         const formData = new FormData();
@@ -1002,6 +1069,8 @@ export default function App() {
     } catch (error) {
       console.error("Gagal checkout:", error);
       alert("Gagal mengirim pesanan ke Dapur/Kasir!");
+    } finally {
+      setIsSubmittingOrder(false);
     }
   };
 
@@ -1109,6 +1178,18 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-white font-sans text-slate-900 pb-32">
+      {/* Layar loading saat pesanan dikirim: menutup jeda antara tombol
+          "Kirim Pesanan" dan halaman konfirmasi */}
+      {isSubmittingOrder && (
+        <div className="fixed inset-0 z-[400] flex flex-col items-center justify-center bg-white/95 backdrop-blur-sm px-8 text-center">
+          <div className="h-16 w-16 rounded-full border-4 border-orange-100 border-t-[#FF6B00] animate-spin" />
+          <p className="mt-6 text-base font-black text-text-dark">Mengirim pesanan…</p>
+          <p className="mt-1.5 text-xs font-semibold text-text-light max-w-[260px]">
+            Jangan tutup atau muat ulang halaman ini. Pesanan sedang diteruskan ke kasir dan dapur.
+          </p>
+        </div>
+      )}
+
       {/* Banner pesanan selesai — muncul walau halaman baru di-refresh */}
       {finishedAlert && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[300] w-[92%] max-w-sm">
