@@ -237,10 +237,9 @@ export default function App() {
               const raw = (item.image_url || '').toString().trim();
               if (!raw) return '/placeholder-menu.svg';
               if (raw.startsWith('http')) return raw;
-              // Foto dari kasir diambil lewat /api/image supaya di-cache dan
-              // tidak perlu 30 koneksi paralel ke server kasir.
-              const path = raw.replace(/^\//, '');
-              return `/api/image?path=${encodeURIComponent('/' + path)}`;
+              // Disajikan lewat domain ini: server menyimpan salinan di disk
+              // sehingga tidak perlu menunggu kasir yang lambat.
+              return `/api/image?path=${encodeURIComponent('/' + raw.replace(/^\//, ''))}`;
             })(),
             // Nonaktif (displayed = 0) atau stok 0 => tampil "Habis", tidak bisa dipesan.
             inStock:

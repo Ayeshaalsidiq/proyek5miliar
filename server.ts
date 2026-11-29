@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 dotenv.config({ override: true });
 
 import express from "express";
+import fs from "fs";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { fileURLToPath } from "url";
@@ -774,26 +775,36 @@ async function startServer() {
     }
   });
 
-  // Foto menu disajikan lewat domain ini, bukan langsung ke smarttag: gambar
-  // dari kasir lambat (1-6 detik per file) dan 30+ permintaan paralel membuat
-  // kartu tampil tanpa foto. Cache di memori + header cache panjang membuat
-  // muat pertama cepat dan muat berikutnya instan.
-  const imageCache = new Map<string, { buf: Buffer; type: string }>();
+  // Foto menu: kasir menyajikan file besar dengan latensi 2-10 detik per file,
+  // sehingga 29 kartu tampil tanpa foto. Gambar diambil sekali, disimpan di
+  // disk (.image-cache, tahan restart PM2) lalu disajikan dari domain ini
+  // dengan cache 7 hari — permintaan berikutnya ~2 ms.
+  const imageCacheDir = path.join(process.cwd(), ".image-cache");
+  try {
+    fs.mkdirSync(imageCacheDir, { recursive: true });
+  } catch {
+    /* direktori sudah ada */
+  }
+
   const imageInFlight = new Map<string, Promise<{ buf: Buffer; type: string } | null>>();
 
-  // Satu pengambilan per gambar: 29 kartu meminta bersamaan tetap hanya
-  // menghasilkan satu permintaan ke kasir, dan kasir tidak dibanjiri.
+  const imageFile = (pathOnly: string) => path.join(imageCacheDir, pathOnly.replace(/^\/uploads\//, ""));
+
   const loadImage = (pathOnly: string) => {
     const existing = imageInFlight.get(pathOnly);
     if (existing) return existing;
+
     const task = (async () => {
       try {
         const upstream = await fetch(`${KASIR_DOMAIN}${pathOnly}`);
         if (!upstream.ok) return null;
         const buf = Buffer.from(await upstream.arrayBuffer());
+        if (buf.length === 0 || buf.length > 5 * 1024 * 1024) return null;
         const type = upstream.headers.get("content-type") || "image/webp";
-        if (buf.length > 0 && buf.length < 5 * 1024 * 1024 && imageCache.size < 200) {
-          imageCache.set(pathOnly, { buf, type });
+        try {
+          await fs.promises.writeFile(imageFile(pathOnly), buf);
+        } catch {
+          /* gagal menulis cache: tetap layani dari memori */
         }
         return { buf, type };
       } catch {
@@ -802,28 +813,9 @@ async function startServer() {
         imageInFlight.delete(pathOnly);
       }
     })();
+
     imageInFlight.set(pathOnly, task);
     return task;
-  };
-
-  // Isi cache foto di latar belakang setelah daftar menu diambil, supaya
-  // permintaan pertama dari pelanggan tidak menunggu kasir satu per satu.
-  const warmMenuImages = async (menus: any[]) => {
-    const paths = menus
-      .map((m) => (m?.image_url || m?.image || "").toString())
-      .filter((p) => /^\/?uploads\//.test(p))
-      .map((p) => (p.startsWith("/") ? p : `/${p}`));
-    const queue = [...new Set(paths)].filter((p) => !imageCache.has(p) && !imageInFlight.has(p));
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < queue.length) {
-        const p = queue[cursor++];
-        await loadImage(p);
-        // jeda kecil: kasir tidak suka 29 permintaan serentak
-        await new Promise((r) => setTimeout(r, 150));
-      }
-    };
-    await Promise.all(Array.from({ length: 2 }, worker));
   };
 
   app.get("/api/image", async (req, res) => {
@@ -833,11 +825,10 @@ async function startServer() {
       return res.status(400).json({ error: "Path gambar tidak valid" });
     }
 
-    const cached = imageCache.get(pathOnly);
-    if (cached) {
+    const file = imageFile(pathOnly);
+    if (fs.existsSync(file)) {
       res.set("Cache-Control", "public, max-age=604800, immutable");
-      res.type(cached.type);
-      return res.send(cached.buf);
+      return res.sendFile(file);
     }
 
     const image = await loadImage(pathOnly);
@@ -846,6 +837,39 @@ async function startServer() {
     res.type(image.type);
     res.send(image.buf);
   });
+
+  // Hangatkan cache foto sekali saat server hidup, supaya pelanggan pertama
+  // tidak menunggu kasir.
+  const warmMenuImages = async () => {
+    try {
+      const upstream = await fetch(`${KASIR_DOMAIN}/api/menu`);
+      if (!upstream.ok) return;
+      const menus = await upstream.json();
+      if (!Array.isArray(menus)) return;
+
+      const paths = [
+        ...new Set(
+          menus
+            .map((m: any) => (m?.image_url || m?.image || "").toString())
+            .filter((p: string) => /^\/?uploads\//.test(p))
+            .map((p: string) => (p.startsWith("/") ? p : `/${p}`))
+        )
+      ].filter((p: string) => !fs.existsSync(imageFile(p)));
+
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < paths.length) {
+          const p = paths[cursor++];
+          await loadImage(p);
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      };
+      await Promise.all(Array.from({ length: 3 }, worker));
+      console.log(`[IMAGE] Cache foto siap: ${paths.length} berkas dihangatkan.`);
+    } catch (error) {
+      console.warn("[IMAGE] Gagal menghangatkan cache foto:", error);
+    }
+  };
 
   app.get("/api/menu", async (req, res) => {
     // Hindari loop rekursif jika server secara tidak sengaja memanggil dirinya sendiri
@@ -949,9 +973,7 @@ async function startServer() {
       return res.json([]);
     }
 
-    const allMenus = [...ngolabMenus, ...airGestureMenus];
-    void warmMenuImages(allMenus);
-    res.json(allMenus);
+    res.json([...ngolabMenus, ...airGestureMenus]);
   });
 
 
@@ -991,6 +1013,7 @@ async function startServer() {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
+    void warmMenuImages();
   });
 }
 

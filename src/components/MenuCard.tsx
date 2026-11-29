@@ -20,9 +20,20 @@ const MenuCard: React.FC<MenuCardProps> = ({ item, onAdd }) => {
           decoding="async"
           onError={(e: React.SyntheticEvent<HTMLImageElement>) => {
             const el = e.currentTarget;
-            if (!el.dataset.fallback) {
-              el.dataset.fallback = '1';
+            // 1) coba langsung ke kasir, 2) placeholder
+            if (el.dataset.fallback === 'direct') {
+              el.dataset.fallback = 'placeholder';
               el.src = '/placeholder-menu.svg';
+            } else if (!el.dataset.fallback) {
+              el.dataset.fallback = 'direct';
+              try {
+                const p = new URL(el.src).pathname.replace(/^\/api\/image\?path=/, '');
+                const path = decodeURIComponent(p);
+                el.src = `https://smarttag.ngolab.online${path}`;
+              } catch {
+                el.dataset.fallback = 'placeholder';
+                el.src = '/placeholder-menu.svg';
+              }
             }
           }}
           className={`w-full h-full object-cover transition-transform duration-500 ${item.inStock ? 'group-hover:scale-105' : ''}`}
