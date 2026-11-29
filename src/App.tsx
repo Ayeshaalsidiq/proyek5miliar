@@ -720,11 +720,12 @@ export default function App() {
         return matchesSearch && matchesCategory;
       })
       .sort((a: MenuItem, b: MenuItem) => {
-        // 1) makanan sebelum minuman, 2) yang tersedia sebelum habis, 3) nama
-        const byCategory = categoryRank(a.category) - categoryRank(b.category);
-        if (byCategory !== 0) return byCategory;
+        // 1) semua yang tersedia dulu, item habis/nonaktif paling bawah,
+        // 2) di dalam masing-masing kelompok makanan didahulukan, 3) nama
         const byStock = Number(b.inStock) - Number(a.inStock);
         if (byStock !== 0) return byStock;
+        const byCategory = categoryRank(a.category) - categoryRank(b.category);
+        if (byCategory !== 0) return byCategory;
         return a.name.localeCompare(b.name, 'id');
       });
   }, [searchQuery, activeCategory, menuData]);
