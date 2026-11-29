@@ -175,24 +175,21 @@ export default function App() {
         console.log("Data Berhasil di-load:", result);
         const rawItems = Array.isArray(result) ? result : (result.data || result.items || []);
 
-        // Tampilkan semua menu, termasuk yang dinonaktifkan (displayed = 0) tetapi dengan status Habis
-        const activeItems = rawItems;
+        // Hanya menu yang diaktifkan admin di kasir (displayed = 1). Item yang
+        // sengaja disembunyikan tidak perlu muncul sebagai "Habis" di sini.
+        const activeItems = rawItems.filter((item: any) =>
+          item.displayed !== 0 && item.displayed !== false && item.displayed !== '0'
+        );
 
         if (activeItems.length === 0) {
           setMenuError("Data menu di database admin masih kosong.");
         }
 
         const mappedMenu = activeItems.map((item: any) => {
-          // Normalisasi Kategori agar cocok dengan Tab UI
-          let category = item.category || 'Bakso & Mie';
-
-          // Mapping sederhana jika kategori di database berbeda bahasa atau singkatan
-          const cat = category.toString().toLowerCase();
-          if (cat.includes('mie') || cat.includes('bakso')) category = 'Bakso & Mie';
-          else if (cat.includes('nasi')) category = 'Aneka Nasi';
-          else if (cat.includes('goreng')) category = 'Gorengan';
-          else if (cat.includes('ice') || cat.includes('es')) category = 'Ice Cream';
-          else if (cat.includes('minum')) category = 'Minuman';
+          // Kategori dipakai apa adanya dari kasir; tab filter dibangun dari data ini,
+          // jadi tidak ada lagi pemetaan paksa ke daftar kategori lama yang bisa
+          // membuat menu "hilang" dari tabnya.
+          const category = (item.category || '').toString().trim() || 'Lainnya';
 
           return {
             id: String(item.id || Math.random()),
@@ -201,9 +198,10 @@ export default function App() {
             category,
             image: item.image_url
               ? (item.image_url.startsWith('http') ? item.image_url : `https://smarttag.ngolab.online/${item.image_url.replace(/^\//, '')}`)
-              : 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=400',
-            // Dinonaktifkan jika displayed === 0, false, atau '0'. Jika ditampilkan, gunakan check status/stok.
-            inStock: item.displayed !== 0 && item.displayed !== false && item.displayed !== '0' && (item.status === 'Tersedia' || Number(item.stock) > 0),
+              : '/placeholder-menu.svg',
+            // Stok habis tetap tampil dengan label Habis; item yang disembunyikan
+            // admin sudah difilter di atas sehingga tidak ikut ke sini.
+            inStock: item.status === 'Tersedia' && Number(item.stock) > 0,
             stock: Number(item.stock || 0),
             description: item.description || '',
             isPromo: !!(item.promo_price || item.promoPrice) && (Number(item.promo_price || item.promoPrice) < Number(item.price || 0)),
@@ -623,6 +621,24 @@ export default function App() {
       return matchesSearch && matchesCategory;
     });
   }, [searchQuery, activeCategory, menuData]);
+
+  // Tab kategori dibangun dari menu yang benar-benar ada di kasir.
+  const menuCategories = useMemo(() => {
+    const seen: string[] = [];
+    menuData.forEach((item: MenuItem) => {
+      const name = (item.category || '').trim();
+      if (name && !seen.includes(name)) seen.push(name);
+    });
+    return seen.sort((a, b) => a.localeCompare(b, 'id'));
+  }, [menuData]);
+
+  // Kalau kategori yang sedang aktif hilang dari data (mis. menu berubah),
+  // kembalikan ke "Semua" supaya grid tidak tampil kosong tanpa sebab.
+  useEffect(() => {
+    if (activeCategory !== 'Semua' && menuCategories.length > 0 && !menuCategories.includes(activeCategory)) {
+      setActiveCategory('Semua');
+    }
+  }, [menuCategories, activeCategory]);
 
   const recommendedMenuItems = useMemo(() => {
     if (!recommendations || !recommendations.length) return [];
@@ -1179,8 +1195,22 @@ export default function App() {
               </button>
             </motion.div>
 
+                <CategoryFilter
+                  activeCategory={activeCategory}
+                  setActiveCategory={setActiveCategory}
+                  categories={menuCategories}
+                />
+
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                  {filteredMenu.map((item) => (
+                    <MenuCard key={item.id} item={item} onAdd={(item) => addToCartWithNote(item, '')} />
+                  ))}
+                </div>
+
+                {/* Rekomendasi ditaruh SETELAH kategori + daftar menu: pilihan
+                    kategori adalah hal pertama yang dicari pelanggan. */}
                 {recommendedMenuItems.length > 0 && (
-                  <div className="space-y-4 pt-2">
+                  <div className="space-y-4 pt-6">
                     <div className="flex items-center justify-between pl-1">
                       <div>
                         <h3 className="text-lg font-black text-text-dark tracking-tight">Rekomendasi Spesial Untukmu</h3>
@@ -1190,23 +1220,15 @@ export default function App() {
                         Personalized
                       </span>
                     </div>
-                    <div className="flex gap-4 overflow-x-auto pb-4 no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 scroll-smooth">
+                    <div className="flex items-stretch gap-4 overflow-x-auto pb-4 no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 scroll-smooth">
                       {recommendedMenuItems.map((item) => (
-                        <div key={`rec-${item.id}`} className="w-[170px] sm:w-[190px] shrink-0">
+                        <div key={`rec-${item.id}`} className="w-[170px] sm:w-[190px] shrink-0 flex">
                           <MenuCard item={item} onAdd={(item) => addToCartWithNote(item, '')} />
                         </div>
                       ))}
                     </div>
                   </div>
                 )}
-
-                <CategoryFilter activeCategory={activeCategory} setActiveCategory={setActiveCategory} />
-
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-                  {filteredMenu.map((item) => (
-                    <MenuCard key={item.id} item={item} onAdd={(item) => addToCartWithNote(item, '')} />
-                  ))}
-                </div>
 
                 {isLoadingMenu && (
                   <div className="flex flex-col items-center justify-center py-20">

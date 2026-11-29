@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300" role="img" aria-label="Gambar menu belum tersedia">
+  <rect width="400" height="300" fill="#F1F5F9"/>
+  <g fill="none" stroke="#CBD5E1" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="200" cy="146" r="46"/>
+    <circle cx="200" cy="146" r="22"/>
+    <path d="M186 84v-18M200 84v-18M214 84v-18"/>
+    <path d="M160 214h80"/>
+  </g>
+  <text x="200" y="262" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#94A3B8">Foto belum tersedia</text>
+</svg>

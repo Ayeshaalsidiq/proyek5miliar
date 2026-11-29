@@ -16,10 +16,26 @@ async function startServer() {
   app.use(express.json());
 
   // API Routes
-  const KASIR_DOMAIN = process.env.KASIR_DOMAIN || "http://192.168.1.9:3001";
+  // Kasir NGOLAB (smarttag) adalah sumber menu & katalog yang sebenarnya.
+  // Nilai KASIR_DOMAIN di server hosting bisa tertinggal menunjuk localhost /
+  // IP LAN laptop developer; host seperti itu tidak bisa dijangkau dari
+  // container, dan dulu itulah penyebab aplikasi selalu jatuh ke data dummy.
+  // Set KASIR_ALLOW_LOCAL=1 kalau memang sengaja memakai kasir di jaringan lokal.
+  const PUBLIC_KASIR = "https://smarttag.ngolab.online";
+  const rawKasir = (process.env.KASIR_DOMAIN || "").trim();
+  const kasirIsLocalOnly = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/i.test(rawKasir);
+  const KASIR_DOMAIN = (
+    process.env.KASIR_ALLOW_LOCAL === "1" || (rawKasir && !kasirIsLocalOnly)
+      ? rawKasir || PUBLIC_KASIR
+      : PUBLIC_KASIR
+  ).replace(/\/+$/, "");
+  if (kasirIsLocalOnly && process.env.KASIR_ALLOW_LOCAL !== "1") {
+    console.warn(`[CONFIG] KASIR_DOMAIN "${rawKasir}" hanya terjangkau dari jaringan lokal; memakai ${KASIR_DOMAIN}.`);
+  }
   const API_KASIR_URL = `${KASIR_DOMAIN}/api/menu`;
   const APPS_SCRIPT_URL = process.env.VITE_APPS_SCRIPT_URL || "https://script.google.com/macros/s/AKfycbx7gVD2jM-XpZg5ZVkjSsp70RO0corDrUN9gM2SF-NkA2SMo0Iejt5wt8HF3Lw_WZqiYw/exec";
-  const AIRGESTURE_DOMAIN = process.env.AIRGESTURE_DOMAIN || "http://192.168.1.9:3002";
+  // Outlet Air Gesture bersifat opsional: hanya dipanggil kalau alamatnya diset.
+  const AIRGESTURE_DOMAIN = process.env.AIRGESTURE_DOMAIN || "";
   const AIRGESTURE_API_KEY = process.env.AIRGESTURE_API_KEY || "tangolab-secret-key-2026";
 
   const TANGOLAB_BASE_URL = "https://geasture.kolab.top";
@@ -27,80 +43,6 @@ async function startServer() {
   // State in-memory untuk demo/fallback offline
   const userPointsMap = new Map<string, number>();
   const userOrdersMap = new Map<string, any[]>();
-
-  const DUMMY_PROMOS = [
-    {
-      id: 1,
-      code: "DISKON10",
-      title: "Promo Diskon 10%",
-      description: "Diskon 10% untuk semua pembelian dengan minimum belanja Rp20.000",
-      type: "Persentase",
-      discount: 10,
-      minPurchase: 20000,
-      maxUsage: 100,
-      usageCount: 5,
-      status: "Active",
-      period: "30 Hari"
-    },
-    {
-      id: 2,
-      code: "JUMATBERKAH",
-      title: "Voucher Jumat Berkah",
-      description: "Potongan harga Rp5.000 khusus hari Jumat dengan minimum belanja Rp15.000",
-      type: "Nominal",
-      discount: 5000,
-      minPurchase: 15000,
-      maxUsage: 50,
-      usageCount: 12,
-      status: "Active",
-      period: "30 Hari"
-    },
-    {
-      id: 3,
-      code: "MASYANTO20K",
-      title: "Voucher Mantap Mas Yanto",
-      description: "Potongan harga Rp20.000 dengan minimum belanja Rp50.000",
-      type: "Nominal",
-      discount: 20000,
-      minPurchase: 50000,
-      maxUsage: 10,
-      usageCount: 2,
-      status: "Active",
-      period: "15 Hari"
-    }
-  ];
-
-  const DUMMY_POINT_SETTINGS = {
-    earningRate: 1000,
-    minPurchase: 10000
-  };
-
-  const DUMMY_POINT_REWARDS = [
-    {
-      id: 1,
-      name: "Voucher Rp 5.000",
-      points: 50,
-      description: "Tukarkan 50 poin untuk mendapatkan voucher Rp 5.000"
-    },
-    {
-      id: 2,
-      name: "Es Teh Manis",
-      points: 30,
-      description: "Tukarkan 30 poin untuk mendapatkan 1 gelas Es Teh Manis"
-    },
-    {
-      id: 3,
-      name: "Bakso Mas Yanto Spesial",
-      points: 150,
-      description: "Tukarkan 150 poin untuk mendapatkan 1 porsi Bakso Mas Yanto Spesial"
-    },
-    {
-      id: 4,
-      name: "Voucher Rp 20.000",
-      points: 180,
-      description: "Tukarkan 180 poin untuk mendapatkan voucher Rp 20.000"
-    }
-  ];
 
   // Tangolab User API
   app.get("/api/tangolab/users/:user_id/recommendations", async (req, res) => {
@@ -563,26 +505,26 @@ async function startServer() {
   app.get("/api/promos", async (req, res) => {
     try {
       console.log("[PROXY] Fetching promos from Kasir MySQL...");
-      const response = await fetch(`${KASIR_DOMAIN}/api/promos`, {
+      const response = await fetch(`${KASIR_DOMAIN}/api/public/promos`, {
         method: "GET",
         headers: {
           "Accept": "application/json",
-          "Bypass-Tunnel-Reminder": "true",
-          "Authorization": req.headers.authorization || ""
+          "Bypass-Tunnel-Reminder": "true"
         }
       });
+      if (!response.ok) throw new Error(`Status ${response.status}`);
       const data = await response.json();
       res.json(data);
     } catch (error) {
-      console.warn("Get Promos Error (offline), using DUMMY_PROMOS:", error);
-      res.json(DUMMY_PROMOS);
+      console.warn("Get Promos Error:", error);
+      res.status(502).json({ error: "Katalog promo kasir tidak dapat dihubungi" });
     }
   });
 
   app.get("/api/point-settings", async (req, res) => {
     try {
       console.log("[PROXY] Fetching point settings from Kasir MySQL...");
-      const response = await fetch(`${KASIR_DOMAIN}/api/point-settings`, {
+      const response = await fetch(`${KASIR_DOMAIN}/api/public/point-settings`, {
         method: "GET",
         headers: {
           "Accept": "application/json",
@@ -592,15 +534,15 @@ async function startServer() {
       const data = await response.json();
       res.json(data);
     } catch (error) {
-      console.warn("Get Point Settings Error (offline), using DUMMY_POINT_SETTINGS:", error);
-      res.json(DUMMY_POINT_SETTINGS);
+      console.warn("Get Point Settings Error:", error);
+      res.status(502).json({ error: "Aturan poin kasir tidak dapat dihubungi" });
     }
   });
 
   app.get("/api/point-rewards", async (req, res) => {
     try {
       console.log("[PROXY] Fetching point rewards from Kasir MySQL...");
-      const response = await fetch(`${KASIR_DOMAIN}/api/point-rewards`, {
+      const response = await fetch(`${KASIR_DOMAIN}/api/public/point-rewards`, {
         method: "GET",
         headers: {
           "Accept": "application/json",
@@ -611,8 +553,8 @@ async function startServer() {
       const data = await response.json();
       res.json(data);
     } catch (error) {
-      console.warn("Get Point Rewards Error (offline), using DUMMY_POINT_REWARDS:", error);
-      res.json(DUMMY_POINT_REWARDS);
+      console.warn("Get Point Rewards Error:", error);
+      res.status(502).json({ error: "Katalog hadiah kasir tidak dapat dihubungi" });
     }
   });
 
@@ -770,98 +712,6 @@ async function startServer() {
       res.json(userOrdersMap.get(id));
     }
   });
-
-  // Simulasi/Dummy Data jika backend kasir offline
-  const DUMMY_MENU = [
-    {
-      id: 1,
-      name: "Bakso Mas Yanto Spesial",
-      price: 25000,
-      category: "Bakso & Mie",
-      image_url: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=400",
-      status: "Tersedia",
-      stock: 50,
-      description: "Bakso sapi asli ukuran jumbo dengan kuah kaldu sapi yang gurih, lengkap dengan mie dan sayur segar.",
-      displayed: 1
-    },
-    {
-      id: 2,
-      name: "Mie Ayam Pangsit",
-      price: 18000,
-      category: "Bakso & Mie",
-      image_url: "https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=400",
-      status: "Tersedia",
-      stock: 30,
-      description: "Mie ayam buatan sendiri dengan bumbu kecap manis gurih, ditambah pangsit basah yang lembut.",
-      displayed: 1
-    },
-    {
-      id: 3,
-      name: "Nasi Goreng Spesial",
-      price: 20000,
-      category: "Aneka Nasi",
-      image_url: "https://images.unsplash.com/photo-1512058564366-18510be2db19?q=80&w=400",
-      status: "Tersedia",
-      stock: 40,
-      description: "Nasi goreng harum khas jawa dengan telur mata sapi, suwiran ayam, dan acar segar.",
-      displayed: 1
-    },
-    {
-      id: 4,
-      name: "Nasi Bakar Ayam Suwir",
-      price: 22000,
-      category: "Aneka Nasi",
-      image_url: "https://images.unsplash.com/photo-1608897013039-887f21d8c804?q=80&w=400",
-      status: "Tersedia",
-      stock: 20,
-      description: "Nasi gurih dibungkus daun pisang yang dibakar dengan isian ayam suwir kemangi pedas.",
-      displayed: 1
-    },
-    {
-      id: 5,
-      name: "Batagor Bandung",
-      price: 15000,
-      category: "Gorengan",
-      image_url: "https://images.unsplash.com/photo-1541532713592-79a0317b6b77?q=80&w=400",
-      status: "Tersedia",
-      stock: 60,
-      description: "Bakso tahu goreng renyah disiram dengan saus kacang kental yang pedas manis.",
-      displayed: 1
-    },
-    {
-      id: 6,
-      name: "Es Teller Mas Yanto",
-      price: 15000,
-      category: "Ice Cream",
-      image_url: "https://images.unsplash.com/photo-1497034825429-c343d7c6a68f?q=80&w=400",
-      status: "Tersedia",
-      stock: 35,
-      description: "Es campur segar dengan kelapa muda, nangka, alpukat, dan susu kental manis.",
-      displayed: 1
-    },
-    {
-      id: 7,
-      name: "Es Jeruk Peras",
-      price: 8000,
-      category: "Minuman",
-      image_url: "https://images.unsplash.com/photo-1551024709-8f23befc6f87?q=80&w=400",
-      status: "Tersedia",
-      stock: 100,
-      description: "Perasan jeruk asli segar yang kaya akan vitamin C dingin.",
-      displayed: 1
-    },
-    {
-      id: 8,
-      name: "Teh Manis (Es / Hangat)",
-      price: 5000,
-      category: "Minuman",
-      image_url: "https://images.unsplash.com/photo-1556679343-c7306c1976bc?q=80&w=400",
-      status: "Tersedia",
-      stock: 100,
-      description: "Teh wangi melati pilihan dengan gula asli.",
-      displayed: 1
-    }
-  ];
 
   const dummyOrders = new Map<string, { status: string; timestamp: number }>();
 
@@ -1049,6 +899,8 @@ async function startServer() {
     };
 
     const fetchAirGesture = async () => {
+      // Tanpa AIRGESTURE_DOMAIN, jangan buang 10 detik menunggu host yang tidak ada.
+      if (!AIRGESTURE_DOMAIN) return [];
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 10000);
       try {
@@ -1102,8 +954,10 @@ async function startServer() {
     const [ngolabMenus, airGestureMenus] = await Promise.all([fetchNgolab(), fetchAirGesture()]);
 
     if (ngolabMenus.length === 0 && airGestureMenus.length === 0) {
-      console.warn("[PROXY] Menggunakan DUMMY_MENU karena semua server menu offline.");
-      return res.json(DUMMY_MENU);
+      // Tidak ada data karangan: menu kosong lebih jujur daripada menu palsu,
+      // dan UI sudah punya empty state + tombol coba lagi.
+      console.warn("[PROXY] Tidak ada menu dari kasir; mengembalikan daftar kosong.");
+      return res.json([]);
     }
 
     res.json([...ngolabMenus, ...airGestureMenus]);

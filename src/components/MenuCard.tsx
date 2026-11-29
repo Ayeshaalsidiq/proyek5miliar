@@ -11,7 +11,7 @@ const MenuCard: React.FC<MenuCardProps> = ({ item, onAdd }) => {
   return (
     <div 
       onClick={() => item.inStock && onAdd(item)}
-      className={`bg-white rounded-2xl overflow-hidden shadow-sm border border-border-light flex flex-col group active:scale-95 transition-all duration-300 ${item.inStock ? 'cursor-pointer hover:shadow-md hover:border-primary/30' : 'cursor-not-allowed grayscale-[0.8] opacity-75'}`}
+      className={`bg-white rounded-2xl overflow-hidden shadow-sm border border-border-light flex flex-col h-full group active:scale-95 transition-all duration-300 ${item.inStock ? 'cursor-pointer hover:shadow-md hover:border-primary/30' : 'cursor-not-allowed grayscale-[0.8] opacity-75'}`}
     >
       <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
         <img

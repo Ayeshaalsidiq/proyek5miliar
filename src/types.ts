@@ -1,4 +1,6 @@
-export type Category = 'Semua' | 'Bakso & Mie' | 'Aneka Nasi' | 'Gorengan' | 'Ice Cream' | 'Minuman';
+// Kategori mengikuti apa yang ada di database kasir (mis. "Makanan", "Minuman"),
+// bukan daftar tetap — tab filter dibangun dari data menu yang benar-benar ada.
+export type Category = string;
 
 export interface MenuItem {
   id: string;
