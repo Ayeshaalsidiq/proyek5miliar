@@ -54,7 +54,7 @@ export default function WelcomeScreen({ onRegister, onSuccess, onScanBarcode, on
         };
         onSuccess(mappedUser);
       } else {
-        setErrorLogin(result.message || 'Login gagal. Periksa kembali email/NIM dan password.');
+        setErrorLogin(result.message || 'Login gagal. Periksa kembali email dan password.');
       }
     } catch (err) {
       setErrorLogin('Terjadi kesalahan koneksi. Pastikan server aktif.');
@@ -137,7 +137,7 @@ export default function WelcomeScreen({ onRegister, onSuccess, onScanBarcode, on
           <form onSubmit={handleLoginSubmit} className="space-y-5">
             <div className="space-y-2">
               <label className="text-xs font-black text-slate-400 uppercase tracking-widest px-2">
-                Email / NIM
+                Email
               </label>
               <div className="relative">
                 <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={20} />
@@ -146,7 +146,7 @@ export default function WelcomeScreen({ onRegister, onSuccess, onScanBarcode, on
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Masukkan Email atau NIM"
+                  placeholder="Masukkan email"
                   className="w-full bg-slate-50 border border-slate-100 rounded-2xl py-4 pl-12 pr-4 font-bold text-slate-700 placeholder:text-slate-300 focus:ring-2 focus:ring-orange-100 transition-all focus:outline-none"
                 />
               </div>

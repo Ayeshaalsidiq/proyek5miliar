@@ -99,6 +99,11 @@ export default function App() {
   const [finishedAlert, setFinishedAlert] = useState<{ id: string; table?: string } | null>(null);
   // Loading layar penuh selama pesanan dikirim (order + upload bukti bayar).
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  // Status toko dari kasir: kalau tutup, pemesanan diblokir dan diberi info.
+  const [storeStatus, setStoreStatus] = useState<{ is_open: boolean; message: string }>({
+    is_open: true,
+    message: 'Restoran sedang tutup. Silakan pesan kembali saat jam operasional.',
+  });
   const [isNewOrder, setIsNewOrder] = useState<boolean>(false);
   const [showStatus, setShowStatus] = useState(false);
   const [isRinging, setIsRinging] = useState(false);
@@ -358,6 +363,32 @@ export default function App() {
 
     return () => {
       window.removeEventListener('focus', handleFocus);
+    };
+  }, []);
+
+  // Status toko: dicek saat aplikasi dibuka dan tiap 30 detik, supaya saat
+  // admin menutup toko layar pelanggan langsung berubah tanpa reload.
+  useEffect(() => {
+    let alive = true;
+    const fetchStoreStatus = async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/store-status?_t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!alive) return;
+        setStoreStatus({
+          is_open: data.is_open !== false,
+          message: data.message || 'Restoran sedang tutup. Silakan pesan kembali saat jam operasional.',
+        });
+      } catch {
+        /* gagal cek status: biarkan status terakhir */
+      }
+    };
+    fetchStoreStatus();
+    const timer = setInterval(fetchStoreStatus, 30000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
     };
   }, []);
 
@@ -839,6 +870,10 @@ export default function App() {
 
   const addToCartWithNote = (item: MenuItem, note: string) => {
     if (!requireTableScan()) return;
+    if (!storeStatus.is_open) {
+      alert(storeStatus.message);
+      return;
+    }
     setCart((prev) => {
       const existing = prev.find((c) => c.id === item.id && c.note === note);
       if (existing) {
@@ -890,6 +925,10 @@ export default function App() {
 
   const handleCheckout = () => {
     if (!requireTableScan()) return;
+    if (!storeStatus.is_open) {
+      alert(storeStatus.message);
+      return;
+    }
     setIsCartOpen(false);
     setIsPaymentOpen(true);
   };
@@ -930,6 +969,10 @@ export default function App() {
 
   const handleConfirmPayment = async (method: PaymentMethod, customerName: string, orderNote = '', paymentProof: File | null = null) => {
     if (!requireTableScan()) return;
+    if (!storeStatus.is_open) {
+      alert(storeStatus.message);
+      return;
+    }
     // Tampilkan layar loading SEBELUM permintaan apa pun, supaya tidak ada
     // jeda tanpa umpan balik antara tombol ditekan dan halaman konfirmasi.
     setIsSubmittingOrder(true);
@@ -1419,6 +1462,18 @@ export default function App() {
                 {tableNumber === 'Belum Scan' || tableNumber === 'Mode Tamu' ? 'Scan Sekarang' : 'Scan Ulang'}
               </button>
             </motion.div>
+
+                {!storeStatus.is_open && (
+                  <div className="mb-3 flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4">
+                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
+                      <Clock size={18} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-black text-red-700">Restoran sedang tutup</p>
+                      <p className="mt-0.5 text-xs font-semibold text-red-600/90">{storeStatus.message}</p>
+                    </div>
+                  </div>
+                )}
 
                 <CategoryFilter
                   activeCategory={activeCategory}

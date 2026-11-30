@@ -142,14 +142,11 @@ export default function PaymentModal({
 
   const handlePay = () => {
     if (selectedMethod !== 'Tunai' && !paymentProof) { alert('Mohon upload bukti bayar terlebih dahulu'); return; }
+    // Satu layar loading saja: App menampilkan overlay penuh begitu onConfirm
+    // dipanggil, jadi modal tidak lagi memakai state "memproses" sendiri dan
+    // tidak ada lagi jeda 2 detik buatan sebelum pesanan dikirim.
     setIsProcessing(true);
-    setTimeout(async () => {
-      try {
-        await onConfirm(selectedMethod, '', orderNote.trim(), paymentProof);
-      } finally {
-        setIsProcessing(false);
-      }
-    }, 2000);
+    Promise.resolve(onConfirm(selectedMethod, '', orderNote.trim(), paymentProof)).finally(() => setIsProcessing(false));
   };
 
   const handleApplyVoucher = async (v: MyVoucher) => {
@@ -241,8 +238,7 @@ export default function PaymentModal({
             className={`w-full flex flex-col relative z-10 ${isInline ? 'bg-transparent pb-4' : 'bg-white sm:max-w-[480px] rounded-t-[36px] sm:rounded-[36px] overflow-hidden shadow-2xl'}`}
             style={isInline ? {} : { maxHeight: '92vh' }}
           >
-            {!isProcessing ? (
-              <>
+            <>
                 {/* ── Sticky Header ─────────────────────────────────────── */}
                 {!isInline && (
                   <div className="px-4 py-3 flex items-center justify-between shrink-0 border-b border-slate-100 bg-white">
@@ -465,25 +461,6 @@ export default function PaymentModal({
                   </p>
                 </div>
               </>
-            ) : (
-              /* ── Processing State ─────────────────────────────────────── */
-              <div className="py-24 flex flex-col items-center justify-center p-12">
-                <div className="relative">
-                  <motion.div
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 4, repeat: Infinity, ease: 'linear' }}
-                    className="w-32 h-32 border-4 border-slate-100 border-t-[#FF6B00] rounded-full"
-                  />
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <QrCode size={40} className="text-[#FF6B00] animate-pulse" />
-                  </div>
-                </div>
-                <div className="text-center mt-10 space-y-2">
-                  <h3 className="text-2xl font-black text-slate-800">Mengirim Pesanan</h3>
-                  <p className="text-slate-400 font-bold text-sm">Pesananmu sedang dikirim ke kasir untuk diverifikasi...</p>
-                </div>
-              </div>
-            )}
           </motion.div>
 
           {/* ── Voucher Bottom Sheet ───────────────────────────────────── */}

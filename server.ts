@@ -39,6 +39,59 @@ async function startServer() {
     console.warn(`[CONFIG] KASIR_DOMAIN "${rawKasir}" hanya terjangkau dari jaringan lokal; memakai ${KASIR_DOMAIN}.`);
   }
   const API_KASIR_URL = `${KASIR_DOMAIN}/api/menu`;
+
+  // ── Status toko (buka / tutup) ────────────────────────────────────────────
+  // Sumber kebenaran ada di smarttag. Di sini status hanya diteruskan dan
+  // di-cache beberapa detik supaya halaman pemesanan tidak membanjiri kasir.
+  type StoreStatus = {
+    is_open: boolean;
+    message: string;
+    auto_schedule: boolean;
+    open_time: string;
+    close_time: string;
+    now?: string;
+    reason?: string;
+  };
+  const STORE_STATUS_FALLBACK: StoreStatus = {
+    is_open: true,
+    message: "Restoran sedang tutup. Silakan pesan kembali saat jam operasional.",
+    auto_schedule: false,
+    open_time: "08:00",
+    close_time: "22:00",
+  };
+  let storeStatusCache: { at: number; value: StoreStatus } = { at: 0, value: STORE_STATUS_FALLBACK };
+  const STORE_STATUS_TTL_MS = 8000;
+
+  const getStoreStatus = async (force = false): Promise<StoreStatus> => {
+    if (!force && Date.now() - storeStatusCache.at < STORE_STATUS_TTL_MS) return storeStatusCache.value;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`${KASIR_DOMAIN}/api/public/store-status`, {
+        signal: controller.signal,
+        headers: { Accept: "application/json" },
+      });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: any = await res.json();
+      const value: StoreStatus = {
+        is_open: !!data.is_open,
+        message: data.message || STORE_STATUS_FALLBACK.message,
+        auto_schedule: !!data.auto_schedule,
+        open_time: data.open_time || "08:00",
+        close_time: data.close_time || "22:00",
+        now: data.now,
+        reason: data.reason,
+      };
+      storeStatusCache = { at: Date.now(), value };
+      return value;
+    } catch (err) {
+      // Kasir tidak terjangkau: jangan mengunci pelanggan karena gangguan
+      // jaringan — pakai status terakhir yang diketahui (default: buka).
+      console.warn("[STORE-STATUS] gagal mengambil status toko:", (err as Error).message);
+      return storeStatusCache.value;
+    }
+  };
   const APPS_SCRIPT_URL = process.env.VITE_APPS_SCRIPT_URL || "https://script.google.com/macros/s/AKfycbx7gVD2jM-XpZg5ZVkjSsp70RO0corDrUN9gM2SF-NkA2SMo0Iejt5wt8HF3Lw_WZqiYw/exec";
   // Outlet Air Gesture bersifat opsional: hanya dipanggil kalau alamatnya diset.
   const AIRGESTURE_DOMAIN = process.env.AIRGESTURE_DOMAIN || "";
@@ -683,8 +736,25 @@ async function startServer() {
     }
   });
 
+  app.get("/api/store-status", async (_req, res) => {
+    const status = await getStoreStatus(true);
+    res.set("Cache-Control", "no-store");
+    res.json(status);
+  });
+
   app.post("/api/orders", async (req, res) => {
     try {
+      // Tolak lebih awal saat toko tutup: pesan jelas, tanpa menunggu kasir.
+      const storeStatus = await getStoreStatus();
+      if (!storeStatus.is_open) {
+        return res.status(409).json({
+          success: false,
+          code: "STORE_CLOSED",
+          error: storeStatus.message,
+          message: storeStatus.message,
+        });
+      }
+
       console.log("Submitting order ke Kasir MySQL...");
       const response = await fetch(`${KASIR_DOMAIN}/api/orders`, {
         method: "POST",
@@ -692,7 +762,8 @@ async function startServer() {
         headers: {
           "Content-Type": "application/json",
           "Accept": "application/json",
-          "Bypass-Tunnel-Reminder": "true" // Wajib ditambah agar tidak diblokir
+          "Bypass-Tunnel-Reminder": "true", // Wajib ditambah agar tidak diblokir
+          "x-order-source": "consumer" // Dipakai kasir untuk menolak saat toko tutup
         }
       });
       const data = await response.json();
